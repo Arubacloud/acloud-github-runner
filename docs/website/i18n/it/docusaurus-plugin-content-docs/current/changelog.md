@@ -9,6 +9,8 @@ Questo progetto aderisce al [Versionamento Semantico](https://semver.org/spec/v2
 
 ## [Non rilasciato]
 
+## [1.1.0] - 2026-12-14
+
 ### Sicurezza
 - L'action installa una versione fissata di `acloud-cli` (nuovo input `acloud_cli_version`, default `1.0.1`) e verifica l'archivio con il `checksums.txt` della release, invece di scaricare l'ultima release senza verifica. Un `acloud` già installato non viene più usato (#26).
 - `runner-install.sh` verifica il tarball del GitHub Actions Runner con lo SHA-256 pubblicato per la release (digest dell'asset, o il valore nelle note di rilascio per le release più vecchie) e si rifiuta di installarlo se non corrisponde (#26).
@@ -45,5 +47,6 @@ Questo progetto aderisce al [Versionamento Semantico](https://semver.org/spec/v2
 - La configurazione di `acloud-cli` è ora memorizzata in `~/.config/acloud/config.yaml` (XDG Base Directory).
 - Segreti GitHub Actions per il workflow di test di integrazione rinominati: `ACLOUD_VPC_URI → ACLOUD_VPC_ID`, `ACLOUD_SUBNET_URI → ACLOUD_SUBNET_ID`, `ACLOUD_SECURITY_GROUP_URI → ACLOUD_SECURITY_GROUP_ID`, `ACLOUD_KEYPAIR_URI → ACLOUD_KEYPAIR_ID`.
 
-[Non rilasciato]: https://github.com/Arubacloud/acloud-github-runner/compare/v1.0.0...HEAD
+[Non rilasciato]: https://github.com/Arubacloud/acloud-github-runner/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Arubacloud/acloud-github-runner/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Arubacloud/acloud-github-runner/releases/tag/v1.0.0

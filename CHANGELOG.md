@@ -9,6 +9,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-14
+
 ### Security
 - The action installs a pinned `acloud-cli` version (new input `acloud_cli_version`, default `1.0.1`) and verifies the archive against the release `checksums.txt`, instead of downloading the latest release unverified. A pre-installed `acloud` is no longer used (#26).
 - `runner-install.sh` verifies the GitHub Actions Runner tarball against the SHA-256 published for the release (asset digest, or the value in the release notes for older releases) and refuses to install it on mismatch (#26).
