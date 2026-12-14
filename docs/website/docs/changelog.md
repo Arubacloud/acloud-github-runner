@@ -13,6 +13,16 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Security
+- The action installs a pinned `acloud-cli` version (new input `acloud_cli_version`, default `1.0.1`) and verifies the archive against the release `checksums.txt`, instead of downloading the latest release unverified. A pre-installed `acloud` is no longer used (#26).
+- `runner-install.sh` verifies the GitHub Actions Runner tarball against the SHA-256 published for the release (asset digest, or the value in the release notes for older releases) and refuses to install it on mismatch (#26).
+- The runner registration token is masked in the job log (#26).
+- Temporary files (registration token, rendered cloud-init, API responses) and the `acloud` configuration live in a private directory under `RUNNER_TEMP`, removed when the step ends: nothing is left on persistent self-hosted machines, and an existing `acloud` configuration of the machine's user is no longer overwritten (#26).
+- Workflows: actions pinned to commit SHAs; `pages: write` and `id-token: write` only for the docs deploy job, `contents: write` only for the release job (#26).
+
+### Fixed
+- ShellCheck SC2337 warning (`echo | grep -q` under `pipefail`) reported by ShellCheck 0.12 (#26).
+
 ## [1.0.0] - 2026-07-30
 
 ### Added

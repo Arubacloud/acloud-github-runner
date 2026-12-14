@@ -54,7 +54,7 @@ function _wait_for_removal() {
 
 # On any non-zero exit during CREATE, delete resources in reverse creation order.
 function _cleanup_on_exit() {
-	local code=$?
+	local code=$1
 	[[ $code -eq 0 ]] && return
 
 	echo >&2 "--- Cleanup triggered (exit code: $code) ---"
@@ -108,15 +108,35 @@ function _cleanup_on_exit() {
 			|| echo >&2 "Warning: could not auto-delete VPC '$_CREATED_VPC_ID'. Remove it manually."
 	fi
 }
-trap _cleanup_on_exit EXIT
+# Private working directory for the files this step writes (registration
+# token, rendered cloud-init, API responses) and for the acloud configuration.
+# Created after input validation, removed on every exit.
+WORK_DIR=""
+_CLEANUP_RESOURCES=true
+
+function _on_exit() {
+	local code=$?
+	if [[ "$_CLEANUP_RESOURCES" == true ]]; then
+		_cleanup_on_exit "$code"
+	fi
+	if [[ -n "$WORK_DIR" ]]; then
+		rm -rf "$WORK_DIR"
+	fi
+}
+trap _on_exit EXIT
 
 # ─── Required tools ───────────────────────────────────────────────────────────
 
-REQUIRED_COMMANDS=(acloud base64 curl envsubst jq)
+REQUIRED_COMMANDS=(base64 curl envsubst jq mktemp)
 for cmd in "${REQUIRED_COMMANDS[@]}"; do
 	command -v "$cmd" >/dev/null 2>&1 || \
 		exit_with_failure "Required command '$cmd' not found. Please install it."
 done
+
+# acloud-cli binary installed and verified by the action's previous step.
+ACLOUD_BIN=${ACLOUD_BIN:-$(command -v acloud || true)}
+[[ -n "$ACLOUD_BIN" && -x "$ACLOUD_BIN" ]] || \
+	exit_with_failure "acloud-cli not found. Please install it."
 
 REQUIRED_FILES=(cloud-init.yml.tpl runner-install.sh)
 for f in "${REQUIRED_FILES[@]}"; do
@@ -197,6 +217,23 @@ MY_AUTO_VPC_ID=${INPUT_AUTO_VPC_ID:-""}
 MY_AUTO_SUBNET_ID=${INPUT_AUTO_SUBNET_ID:-""}
 MY_AUTO_SECURITY_GROUP_ID=${INPUT_AUTO_SECURITY_GROUP_ID:-""}
 
+# ─── Working directory ────────────────────────────────────────────────────────
+
+WORK_DIR=$(mktemp -d "${RUNNER_TEMP:-/tmp}/acloud-github-runner.XXXXXX")
+chmod 700 "$WORK_DIR"
+ACLOUD_HOME="$WORK_DIR/home"
+mkdir -p "$ACLOUD_HOME"
+
+# Run acloud with its configuration, context and cache inside WORK_DIR: the
+# client secret is not left on the machine, and an existing acloud
+# configuration of the machine's user is neither read nor overwritten.
+function acloud() {
+	HOME="$ACLOUD_HOME" \
+	XDG_CONFIG_HOME="$ACLOUD_HOME/.config" \
+	XDG_CACHE_HOME="$ACLOUD_HOME/.cache" \
+		"$ACLOUD_BIN" "$@"
+}
+
 # ─── acloud-cli authentication ────────────────────────────────────────────────
 
 echo "Configuring acloud-cli..."
@@ -268,7 +305,7 @@ if [[ "$MY_MODE" == "delete" ]]; then
 	# Best-effort cleanup of the GitHub runner entry.
 	echo "Looking up GitHub Actions Runner '$MY_NAME'..."
 	if curl -fsSL \
-		-o github-runners.json \
+		-o "$WORK_DIR/github-runners.json" \
 		-H "Accept: application/vnd.github+json" \
 		-H "Authorization: Bearer ${MY_GITHUB_TOKEN}" \
 		-H "X-GitHub-Api-Version: 2022-11-28" \
@@ -276,7 +313,7 @@ if [[ "$MY_MODE" == "delete" ]]; then
 
 		MY_GITHUB_RUNNER_ID=$(jq -er \
 			".runners[] | select(.name == \"$MY_NAME\") | .id" \
-			< github-runners.json 2>/dev/null || true)
+			< "$WORK_DIR/github-runners.json" 2>/dev/null || true)
 
 		if [[ "$MY_GITHUB_RUNNER_ID" =~ ^[0-9]+$ ]]; then
 			curl -fsSL \
@@ -307,10 +344,10 @@ if [[ -z "$MY_VPC_ID" ]]; then
 		--name       "${MY_NAME}-vpc" \
 		--region     "$MY_REGION" \
 		--project-id "$MY_ACLOUD_PROJECT_ID" \
-		> vpc-create.txt \
+		> "$WORK_DIR/vpc-create.txt" \
 		|| exit_with_failure "Failed to create VPC."
-	cat vpc-create.txt
-	MY_VPC_ID=$(grep -oE '[0-9a-f]{24}' vpc-create.txt | tail -1)
+	cat "$WORK_DIR/vpc-create.txt"
+	MY_VPC_ID=$(grep -oE '[0-9a-f]{24}' "$WORK_DIR/vpc-create.txt" | tail -1)
 	[[ -n "$MY_VPC_ID" ]] || exit_with_failure "Could not parse VPC ID from create response."
 	_CREATED_VPC_ID="$MY_VPC_ID"
 	echo "VPC created (ID: $MY_VPC_ID). Waiting for Active status..."
@@ -326,10 +363,10 @@ if [[ -z "$MY_SUBNET_ID" ]]; then
 		--cidr        "10.0.0.0/24" \
 		--dhcp-enabled \
 		--project-id  "$MY_ACLOUD_PROJECT_ID" \
-		> subnet-create.txt \
+		> "$WORK_DIR/subnet-create.txt" \
 		|| exit_with_failure "Failed to create subnet."
-	cat subnet-create.txt
-	MY_SUBNET_ID=$(grep -oE '[0-9a-f]{24}' subnet-create.txt | tail -1)
+	cat "$WORK_DIR/subnet-create.txt"
+	MY_SUBNET_ID=$(grep -oE '[0-9a-f]{24}' "$WORK_DIR/subnet-create.txt" | tail -1)
 	[[ -n "$MY_SUBNET_ID" ]] || exit_with_failure "Could not parse subnet ID from create response."
 	_CREATED_SUBNET_ID="$MY_SUBNET_ID"
 	echo "Subnet created (ID: $MY_SUBNET_ID). Waiting for Active status..."
@@ -343,10 +380,10 @@ if [[ -z "$MY_SECURITY_GROUP_ID" ]]; then
 		--name       "${MY_NAME}-sg" \
 		--region     "$MY_REGION" \
 		--project-id "$MY_ACLOUD_PROJECT_ID" \
-		> sg-create.txt \
+		> "$WORK_DIR/sg-create.txt" \
 		|| exit_with_failure "Failed to create security group."
-	cat sg-create.txt
-	MY_SECURITY_GROUP_ID=$(grep -oE '[0-9a-f]{24}' sg-create.txt | tail -1)
+	cat "$WORK_DIR/sg-create.txt"
+	MY_SECURITY_GROUP_ID=$(grep -oE '[0-9a-f]{24}' "$WORK_DIR/sg-create.txt" | tail -1)
 	[[ -n "$MY_SECURITY_GROUP_ID" ]] || exit_with_failure "Could not parse security group ID from create response."
 	_CREATED_SECURITY_GROUP_ID="$MY_SECURITY_GROUP_ID"
 	echo "Security group created (ID: $MY_SECURITY_GROUP_ID). Waiting for Active status..."
@@ -381,14 +418,16 @@ fi
 echo "Requesting GitHub runner registration token..."
 curl -fsSL \
 	-X POST \
-	-o registration-token.json \
+	-o "$WORK_DIR/registration-token.json" \
 	-H "Accept: application/vnd.github+json" \
 	-H "Authorization: Bearer ${MY_GITHUB_TOKEN}" \
 	-H "X-GitHub-Api-Version: 2022-11-28" \
 	"https://api.github.com/repos/${MY_GITHUB_REPOSITORY}/actions/runners/registration-token" \
 	|| exit_with_failure "Failed to get GitHub runner registration token."
 
-MY_GITHUB_RUNNER_REGISTRATION_TOKEN=$(jq -er '.token' < registration-token.json)
+MY_GITHUB_RUNNER_REGISTRATION_TOKEN=$(jq -er '.token' < "$WORK_DIR/registration-token.json")
+# Mask the token in the job log, in case any later output contains it.
+echo "::add-mask::${MY_GITHUB_RUNNER_REGISTRATION_TOKEN}"
 
 # Base64-encode embedded scripts for cloud-init.
 if [[ "$OSTYPE" == "darwin"* || "$OSTYPE" == "freebsd"* ]]; then
@@ -409,7 +448,7 @@ export MY_RUNNER_DIR
 export MY_RUNNER_VERSION
 export MY_RUNNER_LABELS
 
-envsubst < cloud-init.yml.tpl > cloud-init.yml
+envsubst < cloud-init.yml.tpl > "$WORK_DIR/cloud-init.yml"
 
 # ── Step 3: Create boot disk ──────────────────────────────────────────────────
 # A cloudserver requires a dedicated bootable block-storage volume.
@@ -426,12 +465,12 @@ acloud storage blockstorage create \
 	--type           "$MY_BOOT_DISK_TYPE" \
 	--image          "$MY_IMAGE" \
 	--project-id     "$MY_ACLOUD_PROJECT_ID" \
-	> boot-disk-create.txt \
+	> "$WORK_DIR/boot-disk-create.txt" \
 	|| exit_with_failure "Failed to create boot disk."
 
-cat boot-disk-create.txt
+cat "$WORK_DIR/boot-disk-create.txt"
 
-MY_BOOT_DISK_ID=$(grep -oE '[0-9a-f]{24}' boot-disk-create.txt | head -1)
+MY_BOOT_DISK_ID=$(grep -oE '[0-9a-f]{24}' "$WORK_DIR/boot-disk-create.txt" | head -1)
 [[ -n "$MY_BOOT_DISK_ID" ]] || exit_with_failure "Could not parse boot disk ID from create response."
 _CREATED_BOOT_DISK_ID="$MY_BOOT_DISK_ID"
 
@@ -467,7 +506,7 @@ _run_cloudserver_create() {
 		--subnet-id          "$MY_SUBNET_ID" \
 		--security-group-id  "$MY_SECURITY_GROUP_ID" \
 		"${keypair_flag[@]}" \
-		--user-data-file     cloud-init.yml \
+		--user-data-file     "$WORK_DIR/cloud-init.yml" \
 		--project-id         "$MY_ACLOUD_PROJECT_ID"
 }
 
@@ -476,14 +515,14 @@ _server_create_attempt=0
 while true; do
 	_server_create_attempt=$(( _server_create_attempt + 1 ))
 	echo "Server create attempt ${_server_create_attempt}/${SERVER_CREATE_MAX_ATTEMPTS}..."
-	if _run_cloudserver_create > server-create.txt 2>&1; then
+	if _run_cloudserver_create > "$WORK_DIR/server-create.txt" 2>&1; then
 		break
 	fi
 
-	_server_create_err=$(cat server-create.txt)
+	_server_create_err=$(cat "$WORK_DIR/server-create.txt")
 	echo >&2 "Attempt ${_server_create_attempt} failed: ${_server_create_err}"
 
-	if echo "$_server_create_err" | grep -qE 'status 5[0-9]{2}'; then
+	if grep -qE 'status 5[0-9]{2}' <<<"$_server_create_err"; then
 		if [[ $_server_create_attempt -lt $SERVER_CREATE_MAX_ATTEMPTS ]]; then
 			echo "Transient server error — retrying in ${SERVER_CREATE_RETRY_WAIT}s..."
 			sleep "$SERVER_CREATE_RETRY_WAIT"
@@ -494,9 +533,9 @@ while true; do
 	exit_with_failure "Failed to create Aruba Cloud server."
 done
 
-cat server-create.txt
+cat "$WORK_DIR/server-create.txt"
 
-MY_ACLOUD_SERVER_ID=$(grep -oE '[0-9a-f]{24}' server-create.txt | head -1)
+MY_ACLOUD_SERVER_ID=$(grep -oE '[0-9a-f]{24}' "$WORK_DIR/server-create.txt" | head -1)
 [[ -n "$MY_ACLOUD_SERVER_ID" ]] || exit_with_failure "Could not parse server ID from create response."
 _CREATED_SERVER_ID="$MY_ACLOUD_SERVER_ID"
 
@@ -517,7 +556,7 @@ MY_GITHUB_RUNNER_ID=""
 RETRY_COUNT=0
 while [[ $RETRY_COUNT -lt $MY_RUNNER_WAIT ]]; do
 	curl -fsSL \
-		-o github-runners.json \
+		-o "$WORK_DIR/github-runners.json" \
 		-H "Accept: application/vnd.github+json" \
 		-H "Authorization: Bearer ${MY_GITHUB_TOKEN}" \
 		-H "X-GitHub-Api-Version: 2022-11-28" \
@@ -526,7 +565,7 @@ while [[ $RETRY_COUNT -lt $MY_RUNNER_WAIT ]]; do
 
 	MY_GITHUB_RUNNER_ID=$(jq -er \
 		".runners[] | select(.name == \"$MY_NAME\") | .id" \
-		< github-runners.json 2>/dev/null || true)
+		< "$WORK_DIR/github-runners.json" 2>/dev/null || true)
 
 	if [[ "$MY_GITHUB_RUNNER_ID" =~ ^[0-9]+$ ]]; then
 		echo "Runner registered (ID: $MY_GITHUB_RUNNER_ID)."
@@ -541,7 +580,7 @@ done
 [[ "$MY_GITHUB_RUNNER_ID" =~ ^[0-9]+$ ]] || \
 	exit_with_failure "Runner did not register within the timeout. Check cloud-init logs on the server."
 
-trap - EXIT  # disarm cleanup — all resources are healthy
+_CLEANUP_RESOURCES=false  # all resources are healthy: keep them, still remove WORK_DIR
 
 echo
 echo "Server and runner are ready."

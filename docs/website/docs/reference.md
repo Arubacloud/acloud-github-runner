@@ -53,7 +53,8 @@
 | Input | Required | Default | Description |
 |-------|:--------:|---------|-------------|
 | `runner_labels` | no | `self-hosted,linux,acloud` | Comma-separated list of additional runner labels |
-| `runner_version` | no | `latest` | GitHub Actions Runner version. Use `latest` or a specific version like `2.321.0` |
+| `acloud_cli_version` | no | `1.0.1` | Version of [`acloud-cli`](https://arubacloud.github.io/acloud-cli/intro) used to manage the Aruba Cloud resources. The release archive is verified against the release `checksums.txt` |
+| `runner_version` | no | `latest` | GitHub Actions Runner version. Use `latest` or a specific version like `2.321.0`. The tarball is verified against the SHA-256 published for the release |
 | `runner_dir` | no | `/actions-runner` | Absolute path where the runner is installed on the server |
 | `pre_runner_script` | no | `""` | Bash commands executed on the server before the runner starts |
 | `runner_wait` | no | `60` | Max polling attempts (×10 s each) waiting for runner registration (default = 10 minutes) |

@@ -9,7 +9,7 @@
 | GitHub PAT | Personal Access Token with **Administration read/write** on the repository (or `admin:org` for org-level runners) |
 
 :::tip
-The action installs `acloud-cli` automatically on the GitHub-hosted runner — you do not need to install anything yourself.
+The action installs `acloud-cli` automatically on the GitHub-hosted runner — you do not need to install anything yourself. It uses a pinned version (input `acloud_cli_version`), verified against the release checksums, and keeps its configuration in a temporary directory that is removed when the step ends.
 :::
 
 ## Step 1 — Create an Aruba Cloud API client
