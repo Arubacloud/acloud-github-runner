@@ -134,6 +134,14 @@ inputs:
     required: false
     default: 'self-hosted,linux,acloud'
 
+  acloud_cli_version:
+    description: >-
+      Version of acloud-cli (without 'v', e.g. '1.0.1') used to manage the
+      Aruba Cloud resources. The release archive is verified against the
+      release 'checksums.txt' before use.
+    required: false
+    default: '1.0.1'
+
   runner_version:
     description: >-
       GitHub Actions Runner version (without 'v', e.g. '2.321.0').
@@ -219,25 +227,43 @@ runs:
   using: "composite"
   steps:
     - name: Install acloud-cli
+      id: install-acloud
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        ACLOUD_CLI_VERSION: ${{ inputs.acloud_cli_version }}
       run: |
-        if ! command -v acloud >/dev/null 2>&1; then
-          ARCH=$(uname -m)
-          case "$ARCH" in
-            aarch64|arm64) ACLOUD_ARCH="arm64" ;;
-            *)             ACLOUD_ARCH="amd64"  ;;
-          esac
-          echo "Downloading acloud-cli (latest)..."
-          gh release download \
-            --repo Arubacloud/acloud-cli \
-            --pattern "acloud_*_linux_${ACLOUD_ARCH}.tar.gz" \
-            --dir /tmp
-          tar -xzf /tmp/acloud_*_linux_${ACLOUD_ARCH}.tar.gz -C /tmp acloud
-          sudo mv /tmp/acloud /usr/local/bin/acloud
-          rm -f /tmp/acloud_*_linux_${ACLOUD_ARCH}.tar.gz
-        fi
+        set -euo pipefail
+        [[ "$ACLOUD_CLI_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+          echo >&2 "FAILURE: acloud_cli_version must be a version such as 1.0.1."
+          exit 1
+        }
+        case "$(uname -m)" in
+          aarch64|arm64) ACLOUD_ARCH="arm64" ;;
+          x86_64|amd64)  ACLOUD_ARCH="amd64" ;;
+          *) echo >&2 "FAILURE: unsupported architecture $(uname -m)."; exit 1 ;;
+        esac
+        ACLOUD_DIR="${RUNNER_TEMP}/acloud-cli-${ACLOUD_CLI_VERSION}"
+        ARCHIVE="acloud_${ACLOUD_CLI_VERSION}_linux_${ACLOUD_ARCH}.tar.gz"
+        mkdir -p "$ACLOUD_DIR"
+        echo "Downloading acloud-cli v${ACLOUD_CLI_VERSION}..."
+        gh release download "v${ACLOUD_CLI_VERSION}" \
+          --repo Arubacloud/acloud-cli \
+          --pattern "$ARCHIVE" \
+          --pattern checksums.txt \
+          --dir "$ACLOUD_DIR" \
+          --clobber
+        EXPECTED=$(awk -v f="$ARCHIVE" '$2 == f { print $1 }' "$ACLOUD_DIR/checksums.txt")
+        [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]] || {
+          echo >&2 "FAILURE: no checksum for $ARCHIVE in checksums.txt."
+          exit 1
+        }
+        (cd "$ACLOUD_DIR" && echo "$EXPECTED  $ARCHIVE" | sha256sum -c -)
+        tar -xzf "$ACLOUD_DIR/$ARCHIVE" -C "$ACLOUD_DIR" acloud
+        rm -f "$ACLOUD_DIR/$ARCHIVE" "$ACLOUD_DIR/checksums.txt"
+        echo "bin=$ACLOUD_DIR/acloud" >> "$GITHUB_OUTPUT"
+        # Keep acloud available to the following steps of the job, as before.
+        echo "$ACLOUD_DIR" >> "$GITHUB_PATH"
 
     - name: Aruba Cloud GitHub Runner
       id: acloud-github-runner
@@ -245,6 +271,7 @@ runs:
       working-directory: ${{ github.action_path }}
       run: bash action.sh
       env:
+        ACLOUD_BIN:                 ${{ steps.install-acloud.outputs.bin }}
         INPUT_MODE:                 ${{ inputs.mode }}
         INPUT_GITHUB_TOKEN:         ${{ inputs.github_token }}
         INPUT_ACLOUD_CLIENT_ID:     ${{ inputs.acloud_client_id }}

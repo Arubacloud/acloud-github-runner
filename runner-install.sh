@@ -22,7 +22,7 @@ function usage() {
 	exit "${1:-0}"
 }
 
-REQUIRED_COMMANDS=(curl gzip jq sed tar)
+REQUIRED_COMMANDS=(curl gzip jq sed sha256sum tar)
 for cmd in "${REQUIRED_COMMANDS[@]}"; do
 	command -v "$cmd" >/dev/null 2>&1 || \
 		exit_with_failure "Required command '$cmd' not found."
@@ -44,23 +44,43 @@ while getopts ":v:d:h" opt; do
 done
 
 if [[ "$MY_RUNNER_VERSION" == "latest" ]]; then
-	MY_RUNNER_VERSION=$(
-		curl -fsSL "https://api.github.com/repos/actions/runner/releases/latest" \
-		| jq -r '.tag_name' \
-		| sed 's/^v//'
-	)
+	RELEASE_URL="https://api.github.com/repos/actions/runner/releases/latest"
+else
+	RELEASE_URL="https://api.github.com/repos/actions/runner/releases/tags/v${MY_RUNNER_VERSION}"
+fi
+RELEASE_JSON=$(curl -fsSL "$RELEASE_URL") || \
+	exit_with_failure "Could not read the runner release from $RELEASE_URL."
+
+if [[ "$MY_RUNNER_VERSION" == "latest" ]]; then
+	MY_RUNNER_VERSION=$(jq -r '.tag_name' <<<"$RELEASE_JSON" | sed 's/^v//')
 	[[ -n "$MY_RUNNER_VERSION" && "$MY_RUNNER_VERSION" != "null" ]] || \
 		exit_with_failure "Could not determine latest runner version."
 	echo "Latest runner version: v${MY_RUNNER_VERSION}"
 fi
 
+TARBALL="actions-runner-linux-${MY_ARCH}-${MY_RUNNER_VERSION}.tar.gz"
+
+# Expected SHA-256 of the tarball: the digest GitHub computes for the release
+# asset, or, for older releases without one, the value the runner team
+# publishes in the release notes between "BEGIN SHA linux-<arch>" markers.
+EXPECTED_SHA256=$(jq -r --arg name "$TARBALL" \
+	'.assets[] | select(.name == $name) | .digest // empty' <<<"$RELEASE_JSON" | sed 's/^sha256://')
+if [[ -z "$EXPECTED_SHA256" ]]; then
+	EXPECTED_SHA256=$(jq -r '.body // empty' <<<"$RELEASE_JSON" \
+		| grep -oE "<!-- BEGIN SHA linux-${MY_ARCH} -->[0-9a-f]{64}" \
+		| grep -oE '[0-9a-f]{64}$' || true)
+fi
+[[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]] || \
+	exit_with_failure "No published SHA-256 found for ${TARBALL}; refusing to install it."
+
 mkdir -p "$MY_RUNNER_DIR"
 cd "$MY_RUNNER_DIR"
 
-TARBALL="actions-runner-linux-${MY_ARCH}-${MY_RUNNER_VERSION}.tar.gz"
 curl -fsSL \
 	"https://github.com/actions/runner/releases/download/v${MY_RUNNER_VERSION}/${TARBALL}" \
 	-o "$TARBALL"
+echo "${EXPECTED_SHA256}  ${TARBALL}" | sha256sum -c - || \
+	exit_with_failure "SHA-256 mismatch for ${TARBALL}."
 tar xzf "$TARBALL"
 rm -f "$TARBALL"
 

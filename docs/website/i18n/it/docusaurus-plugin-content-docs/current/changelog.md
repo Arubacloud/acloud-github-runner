@@ -9,6 +9,17 @@ Questo progetto aderisce al [Versionamento Semantico](https://semver.org/spec/v2
 
 ## [Non rilasciato]
 
+### Sicurezza
+- L'action installa una versione fissata di `acloud-cli` (nuovo input `acloud_cli_version`, default `1.0.1`) e verifica l'archivio con il `checksums.txt` della release, invece di scaricare l'ultima release senza verifica. Un `acloud` già installato non viene più usato (#26).
+- `runner-install.sh` verifica il tarball del GitHub Actions Runner con lo SHA-256 pubblicato per la release (digest dell'asset, o il valore nelle note di rilascio per le release più vecchie) e si rifiuta di installarlo se non corrisponde (#26).
+- Il token di registrazione del runner viene mascherato nel log del job (#26).
+- I file temporanei (token di registrazione, cloud-init generato, risposte delle API) e la configurazione di `acloud` stanno in una directory privata sotto `RUNNER_TEMP`, rimossa alla fine dello step: sulle macchine self-hosted persistenti non resta nulla, e una configurazione `acloud` esistente dell'utente della macchina non viene più sovrascritta (#26).
+- Workflow: action fissate a commit SHA; `pages: write` e `id-token: write` solo per il job di deploy della documentazione, `contents: write` solo per il job di release (#26).
+- Sito della documentazione: Docusaurus 3.10.2, React 19, ricerca locale 0.55 e `overrides` npm per le dipendenze di build transitive vulnerabili; `npm audit` riporta 0 vulnerabilità (erano 56). Per generare la documentazione serve Node.js 20.19 o successivo. Dependabot ora controlla anche le dipendenze npm del sito e raggruppa i suoi aggiornamenti (#26).
+
+### Corretto
+- Avviso ShellCheck SC2337 (`echo | grep -q` con `pipefail`) segnalato da ShellCheck 0.12 (#26).
+
 ## [1.0.0] - 2026-07-30
 
 ### Aggiunto
