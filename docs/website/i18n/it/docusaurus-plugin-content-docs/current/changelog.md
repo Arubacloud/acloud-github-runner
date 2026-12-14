@@ -15,6 +15,7 @@ Questo progetto aderisce al [Versionamento Semantico](https://semver.org/spec/v2
 - Il token di registrazione del runner viene mascherato nel log del job (#26).
 - I file temporanei (token di registrazione, cloud-init generato, risposte delle API) e la configurazione di `acloud` stanno in una directory privata sotto `RUNNER_TEMP`, rimossa alla fine dello step: sulle macchine self-hosted persistenti non resta nulla, e una configurazione `acloud` esistente dell'utente della macchina non viene più sovrascritta (#26).
 - Workflow: action fissate a commit SHA; `pages: write` e `id-token: write` solo per il job di deploy della documentazione, `contents: write` solo per il job di release (#26).
+- Sito della documentazione: Docusaurus 3.10.2, React 19, ricerca locale 0.55 e `overrides` npm per le dipendenze di build transitive vulnerabili; `npm audit` riporta 0 vulnerabilità (erano 56). Per generare la documentazione serve Node.js 20.19 o successivo. Dependabot ora controlla anche le dipendenze npm del sito e raggruppa i suoi aggiornamenti (#26).
 
 ### Corretto
 - Avviso ShellCheck SC2337 (`echo | grep -q` con `pipefail`) segnalato da ShellCheck 0.12 (#26).
